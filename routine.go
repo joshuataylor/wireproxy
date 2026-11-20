@@ -181,11 +181,22 @@ func (passthroughResolver) Resolve(ctx context.Context, name string) (context.Co
 func (d VirtualTun) RoutedDial(proto string, router *DomainRouter) func(network, address string) (net.Conn, error) {
 	tunnel := timedDial(proto, "tunnel", d.Tnet.DialContext)
 	direct := timedDial(proto, "direct", (&net.Dialer{}).DialContext)
+	return routedDial(router, routedDialTimeout, tunnel, direct)
+}
+
+// routedDialTimeout bounds a dial made by RoutedDial. Without it a dead tunnel
+// or target makes the caller wait for the TCP SYN retries (about two minutes in
+// netstack).
+const routedDialTimeout = 30 * time.Second
+
+func routedDial(router *DomainRouter, timeout time.Duration, tunnel, direct dialContextFunc) func(network, address string) (net.Conn, error) {
 	return func(network, address string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
 		if router.route(hostFromAddr(address)) {
-			return tunnel(context.Background(), network, address)
+			return tunnel(ctx, network, address)
 		}
-		return direct(context.Background(), network, address)
+		return direct(ctx, network, address)
 	}
 }
 
