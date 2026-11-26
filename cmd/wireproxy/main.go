@@ -334,8 +334,11 @@ func main() {
 		tun.StartPingIPs()
 
 		if *info != "" {
+			// Copy the address before clearing it below: the goroutine may
+			// not run until after `*info = ""`.
+			infoAddr := *info
 			go func() {
-				err := http.ListenAndServe(*info, tun)
+				err := http.ListenAndServe(infoAddr, tun)
 				if err != nil {
 					panic(err)
 				}
