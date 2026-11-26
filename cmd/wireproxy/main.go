@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -24,10 +25,14 @@ import (
 // an argument to denote that this process was spawned by -d
 const daemonProcess = "daemon-process"
 
-// default paths for wireproxy config file
-var default_config_paths = []string{
-	"/etc/wireproxy/wireproxy.conf",
-	os.Getenv("HOME") + "/.config/wireproxy.conf",
+// defaultConfigPaths lists where wireproxy looks for a config file when -c is
+// not given. os.UserHomeDir covers Windows, where HOME is usually unset.
+func defaultConfigPaths() []string {
+	paths := []string{"/etc/wireproxy/wireproxy.conf"}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".config", "wireproxy.conf"))
+	}
+	return paths
 }
 
 var version = "1.0.8-dev"
@@ -61,7 +66,7 @@ func executablePath() string {
 
 // check if default config file paths exist
 func configFilePath() (string, bool) {
-	for _, path := range default_config_paths {
+	for _, path := range defaultConfigPaths() {
 		if _, err := os.Stat(path); err == nil {
 			return path, true
 		}
