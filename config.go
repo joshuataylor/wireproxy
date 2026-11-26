@@ -96,19 +96,42 @@ func parseString(section *ini.Section, keyName string) (string, error) {
 	if key == nil {
 		return "", errors.New(keyName + " should not be empty")
 	}
-	value := key.String()
-	if strings.HasPrefix(value, "$") {
-		if strings.HasPrefix(value, "$$") {
-			return strings.Replace(value, "$$", "$", 1), nil
+	return expandEnvValue(keyName, key.String())
+}
+
+// parseListString reads a comma-separated list key that may be repeated, as
+// wg-quick allows for Address, DNS and AllowedIPs. Every occurrence is
+// expanded like parseString and the results are joined with ",".
+func parseListString(section *ini.Section, keyName string) (string, error) {
+	key := section.Key(strings.ToLower(keyName))
+	if key == nil {
+		return "", errors.New(keyName + " should not be empty")
+	}
+	values := key.ValueWithShadows()
+	for i, raw := range values {
+		value, err := expandEnvValue(keyName, raw)
+		if err != nil {
+			return "", err
 		}
-		var ok bool
-		value, ok = os.LookupEnv(strings.TrimPrefix(value, "$"))
-		if !ok {
-			return "", errors.New(keyName + " references unset environment variable " + key.String())
-		}
+		values[i] = value
+	}
+	return strings.Join(values, ","), nil
+}
+
+// expandEnvValue replaces a value of the form `$NAME` with the environment
+// variable NAME. A leading `$$` escapes a literal `$`.
+func expandEnvValue(keyName, value string) (string, error) {
+	if !strings.HasPrefix(value, "$") {
 		return value, nil
 	}
-	return key.String(), nil
+	if strings.HasPrefix(value, "$$") {
+		return strings.Replace(value, "$$", "$", 1), nil
+	}
+	expanded, ok := os.LookupEnv(strings.TrimPrefix(value, "$"))
+	if !ok {
+		return "", errors.New(keyName + " references unset environment variable " + value)
+	}
+	return expanded, nil
 }
 
 func parsePort(section *ini.Section, keyName string) (int, error) {
@@ -162,7 +185,7 @@ func encodeBase64ToHex(key string) (string, error) {
 }
 
 func parseNetIP(section *ini.Section, keyName string) ([]netip.Addr, error) {
-	key, err := parseString(section, keyName)
+	key, err := parseListString(section, keyName)
 	if err != nil {
 		if strings.Contains(err.Error(), "should not be empty") {
 			return []netip.Addr{}, nil
@@ -187,7 +210,7 @@ func parseNetIP(section *ini.Section, keyName string) ([]netip.Addr, error) {
 }
 
 func parseCIDRNetIP(section *ini.Section, keyName string) ([]netip.Addr, error) {
-	key, err := parseString(section, keyName)
+	key, err := parseListString(section, keyName)
 	if err != nil {
 		if strings.Contains(err.Error(), "should not be empty") {
 			return []netip.Addr{}, nil
@@ -219,7 +242,7 @@ func parseCIDRNetIP(section *ini.Section, keyName string) ([]netip.Addr, error) 
 }
 
 func parseAllowedIPs(section *ini.Section) ([]netip.Prefix, error) {
-	key, err := parseString(section, "AllowedIPs")
+	key, err := parseListString(section, "AllowedIPs")
 	if err != nil {
 		if strings.Contains(err.Error(), "should not be empty") {
 			return []netip.Prefix{}, nil

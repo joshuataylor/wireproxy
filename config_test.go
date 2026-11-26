@@ -1,8 +1,10 @@
 package wireproxy
 
 import (
-	"github.com/go-ini/ini"
+	"fmt"
 	"testing"
+
+	"github.com/go-ini/ini"
 )
 
 func loadIniConfig(config string) (*ini.File, error) {
@@ -83,6 +85,60 @@ Endpoint = 192.200.144.22:51820`
 	err = ParseInterface(iniData, &cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// wg-quick allows Address, DNS and AllowedIPs to be repeated, e.g. wgcf
+// writes the IPv4 and IPv6 addresses on separate Address lines.
+func TestWireguardConfWithRepeatedListKeys(t *testing.T) {
+	const config = `
+[Interface]
+PrivateKey = mBsVDahr1XIu9PPd17UmsDdB6E53nvmS47NbNqQCiFM=
+Address = 172.16.0.2/32
+Address = 2606:4700:110:8a36::2/128
+DNS = 1.1.1.1
+DNS = 2606:4700:4700::1111
+
+[Peer]
+PublicKey = SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=
+AllowedIPs = 0.0.0.0/0
+AllowedIPs = ::/0, 10.0.0.0/8
+Endpoint = 192.200.144.22:51820`
+	var cfg DeviceConfig
+	iniData, err := loadIniConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ParseInterface(iniData, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := ParsePeers(iniData, &cfg.Peers); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fmt.Sprint(cfg.Endpoint); got != "[172.16.0.2 2606:4700:110:8a36::2]" {
+		t.Errorf("Address = %s", got)
+	}
+	if got := fmt.Sprint(cfg.DNS); got != "[1.1.1.1 2606:4700:4700::1111]" {
+		t.Errorf("DNS = %s", got)
+	}
+	if got := fmt.Sprint(cfg.Peers[0].AllowedIPs); got != "[0.0.0.0/0 ::/0 10.0.0.0/8]" {
+		t.Errorf("AllowedIPs = %s", got)
+	}
+}
+
+func TestRepeatedListKeyExpandsEachValue(t *testing.T) {
+	t.Setenv("WIREPROXY_TEST_V6", "fd00::2/128")
+	iniData, err := loadIniConfig("[Interface]\nAddress = 10.0.0.2/32\nAddress = $WIREPROXY_TEST_V6\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ips, err := parseCIDRNetIP(iniData.Section("Interface"), "Address")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(ips); got != "[10.0.0.2 fd00::2]" {
+		t.Errorf("Address = %s", got)
 	}
 }
 
