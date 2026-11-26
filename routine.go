@@ -128,13 +128,14 @@ func (d VirtualTun) ResolveAddrWithContext(ctx context.Context, name string) (*n
 func (d VirtualTun) Resolve(ctx context.Context, name string) (context.Context, net.IP, error) {
 	log.Printf("Resolving address for %s", name)
 
+	start := time.Now()
 	addr, err := d.ResolveAddrWithContext(ctx, name)
 	if err != nil {
-		log.Printf("Resolution failed for %s: %s", name, err)
+		log.Printf("Resolution failed for %s after %s: %s", name, formatDuration(time.Since(start)), err)
 		return nil, nil, err
 	}
 
-	log.Printf("Resolved %s -> %s", name, addr)
+	log.Printf("Resolved %s -> %s in %s", name, addr, formatDuration(time.Since(start)))
 	return ctx, addr.AsSlice(), nil
 }
 
@@ -175,13 +176,16 @@ func (passthroughResolver) Resolve(ctx context.Context, name string) (context.Co
 
 // RoutedDial returns a dialer that sends whitelisted hosts through the tunnel
 // and dials everything else directly. Used by the HTTP and SNI proxies, whose
-// dial callbacks receive the destination hostname intact.
-func (d VirtualTun) RoutedDial(router *DomainRouter) func(network, address string) (net.Conn, error) {
+// dial callbacks receive the destination hostname intact. proto labels the
+// connection timing lines (see timedDial).
+func (d VirtualTun) RoutedDial(proto string, router *DomainRouter) func(network, address string) (net.Conn, error) {
+	tunnel := timedDial(proto, "tunnel", d.Tnet.DialContext)
+	direct := timedDial(proto, "direct", (&net.Dialer{}).DialContext)
 	return func(network, address string) (net.Conn, error) {
 		if router.route(hostFromAddr(address)) {
-			return d.Tnet.Dial(network, address)
+			return tunnel(context.Background(), network, address)
 		}
-		return net.Dial(network, address)
+		return direct(context.Background(), network, address)
 	}
 }
 
@@ -189,16 +193,17 @@ func (d VirtualTun) RoutedDial(router *DomainRouter) func(network, address strin
 // on the original destination FQDN (preserved on request.DestAddr), falling back
 // to the address host for IP-literal targets.
 func (d VirtualTun) routedSocks5Dial(router *DomainRouter) func(context.Context, string, string, *socks5.Request) (net.Conn, error) {
+	tunnel := timedDial("SOCKS5", "tunnel", d.Tnet.DialContext)
+	direct := timedDial("SOCKS5", "direct", (&net.Dialer{}).DialContext)
 	return func(ctx context.Context, network, address string, request *socks5.Request) (net.Conn, error) {
 		host := request.DestAddr.FQDN
 		if host == "" {
 			host = hostFromAddr(address)
 		}
 		if router.route(host) {
-			return d.Tnet.DialContext(ctx, network, address)
+			return tunnel(ctx, network, address)
 		}
-		var dialer net.Dialer
-		return dialer.DialContext(ctx, network, address)
+		return direct(ctx, network, address)
 	}
 }
 
@@ -222,7 +227,7 @@ func (config *Socks5Config) SpawnRoutine(vt *VirtualTun) {
 	if len(config.TunnelDomains) == 0 && !config.LogDomains {
 		// Legacy path: everything through the tunnel, resolved via tunnel DNS.
 		options = append(options,
-			socks5.WithDial(vt.Tnet.DialContext),
+			socks5.WithDial(timedDial("SOCKS5", "tunnel", vt.Tnet.DialContext)),
 			socks5.WithResolver(vt),
 		)
 	} else {
@@ -247,7 +252,7 @@ func (config *HTTPConfig) SpawnRoutine(vt *VirtualTun) {
 	router := NewDomainRouter(config.TunnelDomains, config.LogDomains)
 	server := &HTTPServer{
 		config: config,
-		dial:   vt.RoutedDial(router),
+		dial:   vt.RoutedDial("HTTP", router),
 		auth:   CredentialValidator{config.Username, config.Password},
 	}
 	if config.Username != "" || config.Password != "" {
@@ -406,7 +411,7 @@ func (conf *TCPServerTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 // SpawnRoutine spawns an SNI proxy server.
 func (config *SNIConfig) SpawnRoutine(vt *VirtualTun) {
 	router := NewDomainRouter(config.TunnelDomains, config.LogDomains)
-	dial := vt.RoutedDial(router)
+	dial := vt.RoutedDial("SNI", router)
 
 	listener, err := net.Listen("tcp", config.BindAddress)
 	if err != nil {
