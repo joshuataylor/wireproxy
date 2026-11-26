@@ -359,6 +359,9 @@ func ParsePeers(cfg *ini.File, peers *[]PeerConfig) error {
 		return errors.New("at least one [Peer] is expected")
 	}
 
+	// WireGuard identifies a peer by its public key, so a second [Peer] with the
+	// same key would silently overwrite the first one's settings.
+	seen := make(map[string]bool, len(sections))
 	for _, section := range sections {
 		peer := PeerConfig{
 			PreSharedKey: "0000000000000000000000000000000000000000000000000000000000000000",
@@ -369,6 +372,10 @@ func ParsePeers(cfg *ini.File, peers *[]PeerConfig) error {
 		if err != nil {
 			return err
 		}
+		if seen[decoded] {
+			return errors.New("duplicate [Peer] PublicKey " + section.Key("publickey").String() + ": WireGuard merges peers that share a key, use one [Peer] with a combined AllowedIPs")
+		}
+		seen[decoded] = true
 		peer.PublicKey = decoded
 
 		// An empty `PresharedKey =` (left in by some config generators) means

@@ -217,3 +217,25 @@ AllowedIPs = 0.0.0.0/0`
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDuplicatePeerPublicKeyIsRejected(t *testing.T) {
+	const config = `
+[Peer]
+PublicKey = SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=
+AllowedIPs = 0.0.0.0/0
+Endpoint = 127.0.0.1:1234
+
+[Peer]
+PublicKey = SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=
+AllowedIPs = ::/0
+Endpoint = 127.0.0.2:1234`
+	iniData, err := loadIniConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var peers []PeerConfig
+	err = ParsePeers(iniData, &peers)
+	if err == nil || !strings.Contains(err.Error(), "duplicate [Peer] PublicKey SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=") {
+		t.Errorf("err = %v", err)
+	}
+}
