@@ -2,6 +2,7 @@ package wireproxy
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-ini/ini"
@@ -178,5 +179,41 @@ InactivityTimeout = -1`
 
 	if _, err := parseUDPProxyTunnelConfig(iniData.Section("UDPProxyTunnel")); err == nil {
 		t.Fatal("expected negative InactivityTimeout to be rejected")
+	}
+}
+
+func TestEmptyPresharedKeyIsUnset(t *testing.T) {
+	const config = `
+[Peer]
+PublicKey = SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=
+PresharedKey =
+AllowedIPs = 0.0.0.0/0`
+	iniData, err := loadIniConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var peers []PeerConfig
+	if err := ParsePeers(iniData, &peers); err != nil {
+		t.Fatal(err)
+	}
+	if peers[0].PreSharedKey != strings.Repeat("0", 64) {
+		t.Errorf("PreSharedKey = %q, want the all-zero default", peers[0].PreSharedKey)
+	}
+}
+
+func TestBadPresharedKeyNamesTheKey(t *testing.T) {
+	const config = `
+[Peer]
+PublicKey = SHnh4C2aDXhp1gjIqceGhJrhOLSeNYcqWLKcYnzj00U=
+PresharedKey = c2hvcnQ=
+AllowedIPs = 0.0.0.0/0`
+	iniData, err := loadIniConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var peers []PeerConfig
+	err = ParsePeers(iniData, &peers)
+	if err == nil || !strings.HasPrefix(err.Error(), "PresharedKey: key should be 32 bytes") {
+		t.Errorf("err = %v", err)
 	}
 }

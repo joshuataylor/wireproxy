@@ -167,7 +167,7 @@ func parseBase64KeyToHex(section *ini.Section, keyName string) (string, error) {
 	}
 	result, err := encodeBase64ToHex(key)
 	if err != nil {
-		return result, err
+		return "", errors.New(keyName + ": " + err.Error())
 	}
 
 	return result, nil
@@ -371,10 +371,12 @@ func ParsePeers(cfg *ini.File, peers *[]PeerConfig) error {
 		}
 		peer.PublicKey = decoded
 
-		if sectionKey, err := section.GetKey("PreSharedKey"); err == nil {
+		// An empty `PresharedKey =` (left in by some config generators) means
+		// no preshared key, the same as leaving the line out.
+		if sectionKey, err := section.GetKey("PreSharedKey"); err == nil && strings.TrimSpace(sectionKey.String()) != "" {
 			value, err := encodeBase64ToHex(sectionKey.String())
 			if err != nil {
-				return err
+				return errors.New("PresharedKey: " + err.Error())
 			}
 			peer.PreSharedKey = value
 		}
