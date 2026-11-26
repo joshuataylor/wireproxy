@@ -103,10 +103,13 @@ func lock(stage string, roFilles ...string) {
 		// also remove unveil permission to lock unveil
 		pledgeOrPanic("stdio rpath inet dns proc exec")
 		// Linux
-		panicIfError(landlock.V1.BestEffort().RestrictPaths(
+		panicIfError(landlock.V11.BestEffort().RestrictPaths(
 			landlock.RODirs("/"),
 			landlock.RWFiles("/dev/null").IgnoreIfMissing(),
 		))
+		// wireproxy never signals or opens an abstract UNIX socket to a
+		// process outside its own domain (ABI V6+).
+		panicIfError(landlock.V11.BestEffort().RestrictScoped())
 	case "boot-daemon":
 	case "read-config":
 		// OpenBSD
@@ -136,7 +139,7 @@ func lock(stage string, roFilles ...string) {
 			landlock.ROFiles("/proc/sys/kernel/ngroups_max").IgnoreIfMissing(),
 			landlock.ROFiles("/proc/sys/kernel/cap_last_cap").IgnoreIfMissing(),
 			landlock.ROFiles("/proc/sys/vm/overcommit_memory").IgnoreIfMissing(),
-			landlock.RWFiles("/dev/log").IgnoreIfMissing(),
+			landlock.RWFiles("/dev/log").WithResolveUnix().IgnoreIfMissing(),
 			landlock.RWFiles("/dev/null").IgnoreIfMissing(),
 			landlock.RWFiles("/dev/full").IgnoreIfMissing(),
 			landlock.RWFiles("/proc/self/fd").IgnoreIfMissing(),
@@ -148,7 +151,7 @@ func lock(stage string, roFilles ...string) {
 			}
 		}
 
-		panicIfError(landlock.V1.BestEffort().RestrictPaths(rules...))
+		panicIfError(landlock.V11.BestEffort().RestrictPaths(rules...))
 
 	default:
 		panic("invalid stage")
@@ -190,6 +193,8 @@ func lockNetwork(sections []wireproxy.RoutineSpawner, infoAddr *string) {
 		}
 	}
 
+	// V4 restricts TCP only. V10+ would also restrict UDP, which needs rules for
+	// the WireGuard bind, UDP tunnels, SOCKS5 UDP ASSOCIATE and DNS first.
 	panicIfError(landlock.V4.BestEffort().RestrictNet(rules...))
 }
 
